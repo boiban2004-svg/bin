@@ -1,0 +1,24 @@
+name: build-sdcpp
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    container: nvidia/cuda:13.0.0-devel-ubuntu24.04
+    steps:
+      - run: apt-get update && apt-get install -y git cmake g++ libssl-dev
+      - run: git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp /src
+      - working-directory: /src
+        run: |
+          cmake -B build -DSD_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_BUILD_TYPE=Release \
+                -DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so
+          cmake --build build --config Release -j$(nproc)
+      - working-directory: /src
+        run: |
+          mkdir /out && cp -r build/bin/. /out/
+          ls -lh /out
+          ldd /out/sd-server | grep -v "=> /lib\|=> /usr/lib" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdcpp-bins
+          path: /out/

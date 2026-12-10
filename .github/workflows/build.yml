@@ -6,19 +6,29 @@ jobs:
     timeout-minutes: 360
     container: nvidia/cuda:13.0.0-devel-ubuntu24.04
     steps:
-      - run: apt-get update && apt-get install -y git cmake g++ libssl-dev
+      - run: apt-get update && apt-get install -y git cmake g++ libssl-dev binutils
       - run: git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp /src
       - working-directory: /src
         run: |
           cmake -B build -DSD_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_BUILD_TYPE=Release \
+                -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON \
+                -DGGML_AVX512=OFF -DGGML_AVX512_VBMI=OFF -DGGML_AVX512_VNNI=OFF -DGGML_AVX512_BF16=OFF -DGGML_AMX_TILE=OFF -DGGML_AMX_INT8=OFF -DGGML_AMX_BF16=OFF \
+                -DCMAKE_C_FLAGS="-march=x86-64-v3" -DCMAKE_CXX_FLAGS="-march=x86-64-v3" \
                 -DCUDA_cuda_driver_LIBRARY=/usr/local/cuda/lib64/stubs/libcuda.so
           cmake --build build --config Release -j$(nproc)
-      - working-directory: /src
+      - name: Verificar que no hay AVX-512 ni AMX
+        working-directory: /src
         run: |
           mkdir /out && cp -r build/bin/. /out/
           ls -lh /out
-          ldd /out/sd-server | grep -v "=> /lib\|=> /usr/lib" || true
+          for b in /out/sd-cli /out/sd-server; do
+            [ -f "$b" ] || continue
+            n=$(objdump -d --no-show-raw-insn "$b" | grep -cE 'zmm|vpermt2b|vpdpb|vpdpw|vdpbf16ps|tdpb|tileloadd' || true)
+            echo "$b: instrucciones prohibidas = $n"
+            [ "$n" -eq 0 ] || { echo "FALLO: $b contiene AVX-512/AMX"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sdcpp-bins
           path: /out/
